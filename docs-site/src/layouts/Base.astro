@@ -8,6 +8,7 @@ import '../styles/base.css';
 import '../styles/prose.css';
 import Header from '../components/Header.astro';
 import Footer from '../components/Footer.astro';
+import Advisory from '../components/Advisory.astro';
 import ThemeScript from '../components/ThemeScript.astro';
 import Analytics from '../components/Analytics.astro';
 import geist from '../assets/fonts/geist-variable.woff2?url';
@@ -41,6 +42,8 @@ interface Props {
   /** The page sits in the wider .frame (a sidebar layout): the top bar
    * matches it. */
   frame?: boolean;
+  /** The home page's top bar: the brand and three links, nothing else. */
+  bare?: boolean;
   /** Structured data for this page (src/schema.ts). The site's author and
    * the site itself are added, so every @id a node names is on the page. */
   schema?: Record<string, unknown>[];
@@ -55,6 +58,7 @@ const {
   titleTag,
   schema = [],
   frame = false,
+  bare = false,
   image = SOCIAL_IMAGE,
 } = Astro.props;
 const graph = schema.length ? [...schema, website, person] : [];
@@ -85,7 +89,7 @@ const fullTitle = titleTag ?? (branded.length <= 60 ? branded : title);
          dark), not the system's; ThemeScript and the theme button keep
          these two in step with it. -->
     <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#f5efe4" />
     <meta name="apple-mobile-web-app-title" content={SHORT_TITLE} />
     <meta name="application-name" content={SHORT_TITLE} />
     {noindex && <meta name="robots" content="noindex, follow" />}
@@ -115,11 +119,13 @@ const fullTitle = titleTag ?? (branded.length <= 60 ? branded : title);
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <Header frame={frame} />
+    <slot name="banner" />
+    <Advisory frame={frame} />
+    <Header frame={frame} bare={bare} />
     <main id="main">
       <slot />
     </main>
-    <Footer />
+    <Footer frame={frame} />
     <script>
       import '../scripts/copy.ts';
     </script>

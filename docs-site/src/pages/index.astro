@@ -1,21 +1,28 @@
 ---
 // The home page, for someone who fears their computer or their GitHub is
-// infected. The first screen: what this is and three buttons, one for each
-// thing it can check. Then the whole process as numbered steps, from
-// installing it to what you can do if it finds the malware. Then why there
-// is no risk in running it, why it can be trusted and the latest updates.
+// infected right now, and may not yet know the name for it. The hero says
+// what this is and the three places it cleans, with the
+// signs of PolinRider beside it, each linking the page that explains it. The
+// cleanup follows straight after as five steps in the fixed order
+// (docs/guides/order), starting with the install, beside a whole
+// real run (the guided flow's whole-computer check on a test home folder).
+// Under it, on a calmer ground, is the scanner itself: what it checks, what
+// its answers mean, why there is no risk in running it, why it can be
+// trusted and the latest updates.
 // Every fact is from the docs it links to.
 import Base from '../layouts/Base.astro';
 import Icon from '../components/Icon.astro';
 import RunBlock from '../components/RunBlock.astro';
-import LastUpdated from '../components/LastUpdated.astro';
 import UpdatesTimeline from '../components/UpdatesTimeline.astro';
-import Badges from '../components/Badges.astro';
 import { Code } from 'astro:components';
-import { newsPosts, timeline } from '../news';
+import { timeline } from '../news';
 import { releases } from '../releases';
+import { longDate } from '../releaseDate';
 import { software, sourceCode } from '../schema';
 import { answer } from '../threat-data';
+import { REPO_URL } from '../siteConfig.mjs';
+import { existsSync, readFileSync } from 'node:fs';
+import { checks as trustChecks, usage } from '../badges';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const d = `${base}/docs`;
@@ -28,88 +35,111 @@ const latest = [
   ...all.filter((i) => i.kind === 'reading').slice(0, 1),
 ].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 const newest = (await releases())[0];
-const articleUrl = Object.fromEntries((await newsPosts()).map((p) => [p.id, p.href]));
+const review = all.find((i) => i.kind === 'review');
+// Under the hero: how much it is used, how fresh it is and what checks it.
+const used = await usage();
+const verified = await trustChecks();
 const themes = { light: 'github-light-default', dark: 'github-dark-default' } as const;
 
-// The answer to type at "What should I check?" for each button.
+// What it looks for: the indicator set in ioc/, counted when the site is
+// built (one entry per line, # and blank lines ignored), grouped the way
+// the indicators page describes it (content/threat/indicators.md).
+const entries = (...files: string[]) =>
+  files.reduce((n, f) => {
+    const path = `../ioc/${f}`;
+    if (!existsSync(path)) return n;
+    return n + readFileSync(path, 'utf8').split('\n').filter((l) => l.trim() && !l.trim().startsWith('#')).length;
+  }, 0);
+const iocGroups = [
+  { tag: 'In file contents', name: 'Payload code', count: entries('strong.txt', 'strong-patterns.txt'), ex: 'export default', text: 'Code only the malware leaves, including what hides after the last line.' },
+  { tag: 'In manifests and lockfiles', name: 'Malicious packages', count: entries('bad-packages.txt', 'bad-package-versions.txt'), ex: 'package-lock.json', text: 'Package names and hijacked releases, compared whole.' },
+  { tag: 'In file names', name: 'Files and paths', count: entries('filenames.txt'), ex: 'temp_auto_push.bat', text: 'Names that are a sign on their own.' },
+  { tag: 'By SHA-256', name: 'Known file hashes', count: entries('hashes.txt'), ex: 'fa-solid-400.woff2', text: 'Matched whatever the file is named, like a font that is really a script.' },
+  { tag: 'On the computer', name: 'Implant and access', count: entries('implant-paths.txt', 'implant-names.txt', 'ssh-keys.txt'), ex: 'MicrosoftSystem64', text: 'Install paths, running programs and attacker SSH keys.' },
+  { tag: 'In live connections', name: 'Network', count: entries('network.txt'), ex: '', text: 'Campaign hosts and addresses, against connections from node and Electron.' },
+];
+// The headline is the sum of the tiles: the indicators that confirm an
+// infection. Review-only entries (weak.txt, filenames-review.txt) are not
+// counted, so the numbers on the page add up.
+const iocTotal = iocGroups.reduce((n, g) => n + g.count, 0);
+// What sets it apart, each from the docs: the account guide, the indicators
+// page and the restore conformance case.
+const method = [
+  { title: 'Every branch and tag', text: 'Every repository you own is checked in full, not just the default branch.' },
+  { title: 'Reads the push record', text: 'This campaign backdates commits, so a fix follows GitHub\'s own record of each push.' },
+  { title: 'Confirmed or review', text: 'Only what no normal project could have is called infected. The rest is flagged for review.' },
+  { title: 'Sees through disguise', text: 'Renamed files are caught by hash, and escaped code is decoded before matching.' },
+];
+
+// The GitHub action, after the cleanup. Every fact is from the action's own
+// page (github-action.astro), which takes them from its README, action.yml
+// and ADR-0062. The workflow is that page's, with the SHAs left as
+// placeholders: the pinned one is in the setup guide.
+const MARKETPLACE = 'https://github.com/marketplace/actions/polinrider-scanner';
+const actionWorkflow = `on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<commit SHA>
+        with:
+          persist-credentials: false
+      - uses: meSingh/polinrider-action@<commit SHA>`;
+const actionSteps = [
+  { title: 'Add one workflow file', text: 'Pin it to a commit and let Dependabot keep it current.' },
+  { title: 'It checks every push', text: 'Every push, every pull request and once a week. A confirmed finding fails the check, so it cannot merge.' },
+  { title: 'Fix mode opens a pull request', text: 'Turn it on and it removes the payload in a pull request for you to review.' },
+];
+const actionPromises = [
+  { icon: 'scan', tag: 'Scanner', title: 'The same scanner as your laptop', text: 'The released program and its indicators, so CI gives the verdict you get at your desk.' },
+  { icon: 'signature', tag: 'Download', title: 'Pinned by hash', text: 'It checks the SHA-256 of what it downloads and refuses anything else.' },
+  { icon: 'repo', tag: 'Branches', title: 'Never touches your branch', text: 'No commits, no force-push and no merge. Fixes arrive as pull requests.' },
+  { icon: 'lock', tag: 'Access', title: 'Read-only by default', text: 'Checking needs read access only, and the scan never sees a token.' },
+] as const;
+
+// What it checks, in the words of its own first question (src/guide.rs) and
+// the quick start's table.
 const checks = [
-  { answer: 'computer', icon: 'computer', label: 'Check my computer' },
-  { answer: 'account', icon: 'user', label: 'Check my GitHub account' },
-  { answer: 'organization', icon: 'org', label: 'Check my GitHub organisation' },
+  { icon: 'computer', label: 'This computer', href: `${d}/guides/machine/`, text: 'Your home folder, what starts by itself, shell startup files, git and npm settings, running programs and open connections.' },
+  { icon: 'repo', label: 'A folder', href: `${d}/quick-start/`, text: 'One folder, repository or drive. Files only.' },
+  { icon: 'user', label: 'A GitHub account', href: `${d}/guides/account/`, text: 'Every repository you own on GitHub, with every branch and tag.' },
+  { icon: 'org', label: 'A GitHub organisation', href: `${d}/guides/organization/`, text: 'Every repository, branch and tag of the organisation.' },
 ] as const;
 
-// The fixes the guided flow offers for an infected repository, in its own
-// words (src/guide_fix.rs) and the account guide's, laid out as one
-// comparison: what it does, whether history is rewritten, undo, and when to
-// pick it. Undo says only what is known: remove is "easy to undo" in the
-// tool's words, and for the others a copy from before is kept (every
-// repository is copied into the evidence folder before anything changes).
-const repoChoices = [
-  {
-    word: 'restore',
-    name: 'Restore',
-    kind: 'best',
-    flag: 'Recommended',
-    what: "Puts each branch back where GitHub's own push record says it was before the attack. Nothing is edited.",
-    history: 'No. Each branch moves back to an earlier commit.',
-    undo: 'A copy from before is kept.',
-    when: "Whenever it is offered: GitHub's record shows a clean state, and that commit is checked clean first.",
-  },
-  {
-    word: 'remove',
-    name: 'Remove',
-    kind: '',
-    flag: '',
-    what: 'Adds one commit per branch that takes the malware out.',
-    history: 'No. The malware stays in older commits.',
-    undo: 'Easy: it is one commit.',
-    when: 'There is no clean state to go back to, and the history must stay as it is.',
-  },
-  {
-    word: 'erase',
-    name: 'Erase',
-    kind: 'warn',
-    flag: 'Rewrites history',
-    what: 'Takes the malware out of every commit and pushes the history back.',
-    history: 'Yes. Every commit ID changes, and every existing copy must be updated; it shows how.',
-    undo: 'A copy from before is kept.',
-    when: 'There is no clean state to go back to, and the malware must be in no commit at all.',
-  },
-  {
-    word: 'archive',
-    name: 'Archive',
-    kind: 'quiet',
-    flag: '',
-    what: 'Puts a large infected notice at the top of the README, rewrites the description and makes the repository read-only.',
-    history: 'No. Nothing is removed.',
-    undo: 'A copy from before is kept.',
-    when: 'A repository nobody uses.',
-  },
-  {
-    word: 'skip',
-    name: 'Skip',
-    kind: 'quiet',
-    flag: '',
-    what: 'Leaves it as it is for now.',
-    history: 'No.',
-    undo: 'Nothing changed.',
-    when: 'You want to decide later.',
-  },
-];
-
-const safety = [
-  { title: 'It only looks until you type yes', text: 'Every check reads. Nothing on your computer or on GitHub changes until you answer yes.' },
-  { title: 'Nothing is deleted', text: 'Confirmed files move to a quarantine folder, with a list of how to put each one back.' },
-  { title: 'You see every change first', text: 'Each fix on GitHub is shown as a dry run of exactly what would change, before you agree.' },
-  { title: 'It never overwrites newer work', text: 'Every push it makes is refused if someone pushed after the check, so nothing new is lost.' },
-];
-
-const trust = [
-  { icon: 'doc', title: 'Open source', text: 'Every line is public and MIT licensed.' },
-  { icon: 'signature', title: 'Signed and attested', text: 'Every commit is signed. Every release carries build provenance and SHA256SUMS.' },
-  { icon: 'calendar', title: 'Checked every week', text: 'The indicators are reviewed against published reports every week, and every review is public.' },
-  { icon: 'shield', title: 'Built during a real cleanup', text: "On the author's own account: 57 repositories and 304 refs. Two of ten restore points were infected too." },
+// The three places it cleans, in the words of its own first question
+// (src/guide.rs).
+const places = [
+  { icon: 'computer', name: 'computer' },
+  { icon: 'user', name: 'GitHub account' },
+  { icon: 'org', name: 'GitHub organisation' },
 ] as const;
+
+// The signs someone has usually just found when they arrive, each with the
+// page that explains it. `ev` is the name they would search for.
+const signs = [
+  { icon: 'terminal', before: '', ev: 'temp_auto_push.bat', after: '', href: `${base}/analysis/temp-auto-push-bat-polinrider/` },
+  { icon: 'codefile', before: 'Code after', ev: 'export default', after: '', href: `${d}/found/code-after-export-default/` },
+  { icon: 'shield', before: '', ev: 'Trojan:NPM/PolinRider', after: 'alert', href: `${d}/found/trojan-npm-polinrider/` },
+  { icon: 'puzzle', before: '', ev: 'tasks.json', after: 'runs on folder open', href: `${d}/found/tasks-json-folder-open/` },
+  { icon: 'font', before: 'A script in', ev: 'fa-solid-400.woff2', after: '', href: `${base}/analysis/fake-woff2-font-javascript/` },
+  { icon: 'repo', before: 'Force-pushes you did not make', ev: '', after: '', href: `${d}/found/is-my-repository-infected/` },
+];
+
+// Why it can be trusted, shown as proof: each tile carries one real
+// artefact. The prompt, the move and the quarantine path are from the same
+// real run as the terminal above; the dry run lines are the ones the
+// conformance case guide-github-restore-follows-the-push-record-not-commit-dates
+// requires; the verify command is the verifying page's own.
+const live = (label: string) => verified.find((c) => c.label === label);
+const scorecard = live('OpenSSF Scorecard');
+const runs = [live('CI'), live('Semgrep')].filter((c) => c !== undefined);
+const shortDate = (iso: string) =>
+  new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const attest = `gh attestation verify \\
+  polinrider-v${newest.version}-macos-arm64.tar.gz \\
+  --repo meSingh/polinrider-scanner`;
 ---
 
 <Base
@@ -117,261 +147,406 @@ const trust = [
   titleTag="PolinRider Scanner: find and remove PolinRider malware"
   description="Free, open source scanner for the PolinRider malware: check your computer, a GitHub account or an organization, then clean up infected repositories safely."
   type="website"
+  bare
   schema={[software(newest), sourceCode]}
 >
-  <section class="hero wrap">
-    <p class="kicker">Open source PolinRider malware scanner and cleaner</p>
-    <h1>Under attack by PolinRider?<br /><span class="accent">Find the malware and remove it safely.</span></h1>
-    <p class="tagline">
-      One open source program checks your computer, your GitHub account and your organisation for PolinRider malware,
-      and helps you remove it safely. It is free, runs on macOS, Linux and Windows, and changes nothing until you type
-      yes.
-    </p>
-    <div class="checks">
-      {checks.map((c) => (
-        <a class="btn check" href="#how" data-answer={c.answer}>
-          <Icon name={c.icon} size={18} />
-          {c.label}
-        </a>
-      ))}
-    </div>
-    <div class="hero-foot">
-      <LastUpdated />
-    </div>
-  </section>
-
-  <section class="wrap intro" aria-labelledby="intro-h">
-    <p>
-      <strong id="intro-h">What is PolinRider?</strong> {answer}{' '}
-      <a href={`${base}/what-is-polinrider/`}>Read more<span class="sr-only"> about PolinRider</span></a>
-    </p>
-  </section>
-
-  <section id="how" class="wrap how" aria-labelledby="how-h">
-    <div class="how-inner">
-    <h2 id="how-h">How it works</h2>
-    <ol class="steps">
-      <li>
-        <span class="n" aria-hidden="true">1</span>
-        <div class="step">
-          <h3>Install it</h3>
-          <p>Choose your system. Run only its commands.</p>
-          <RunBlock install />
-        </div>
-      </li>
-      <li>
-        <span class="n" aria-hidden="true">2</span>
-        <div class="step">
-          <h3>Run it and say what to check</h3>
-          <div class="code-block copy-wrap">
-            <Code code="polinrider" lang="bash" themes={themes} defaultColor={false} />
-          </div>
-          <p>
-            It asks <em>What should I check?</em> Type <code class="answer-word" data-answer-word>computer</code><span data-answer-others>, or <code>account</code> or <code>organization</code> for GitHub</span>.
-            Answers are words, never numbers.
-          </p>
-        </div>
-      </li>
-      <li>
-        <span class="n" aria-hidden="true">3</span>
-        <div class="step">
-          <h3>It scans. Nothing changes.</h3>
-          <p>
-            It only reads, and shows each check as it runs. A GitHub check copies every repository first, so the
-            evidence is kept before anything is touched.
-          </p>
-        </div>
-      </li>
-      <li>
-        <span class="n" aria-hidden="true">4</span>
-        <div class="step">
-          <h3>You get one of three answers</h3>
-          <div class="answers">
-            <div class="answer verdict-clean">
-              <p class="ah"><Icon name="clean" size={22} /><strong>Clean</strong></p>
-              <p>None of today's signs found. Not proof it was never there: if you had a reason to check, change your passwords and tokens anyway.</p>
-            </div>
-            <div class="answer verdict-review">
-              <p class="ah"><Icon name="review" size={22} /><strong>Review</strong></p>
-              <p>Something a normal project can also have. Read each <code>[review]</code> line and ask: did I put this here? If not, treat it as found.</p>
-            </div>
-            <div class="answer verdict-compromised">
-              <p class="ah"><Icon name="compromised" size={22} /><strong>Compromised</strong></p>
-              <p>Something only the malware leaves. It lists what it found and the exact command for each next step. Go to step 5.</p>
-            </div>
-          </div>
-          <p class="small">
-            If it says it could not run, it tells you why, and it found nothing either way.{' '}
-            <a href={articleUrl['2026-11-04-polinrider-or-false-alarm']}>Is it PolinRider or a false alarm?</a>
-          </p>
-        </div>
-      </li>
-      <li>
-        <span class="n bad" aria-hidden="true">5</span>
-        <div class="step">
-          <h3>If it is compromised, these are your choices, in this order</h3>
-          <p class="order-note">
-            The order is fixed. If you clean GitHub while an infected computer still holds a valid token, the
-            malware pushes itself back within minutes. <a href={`${d}/guides/order/`}>Why</a>
-          </p>
-
-          <div class="choice">
-            <h4><Icon name="computer" size={20} />This computer</h4>
-            <p>
-              Type <code>yes</code> and every confirmed file moves into a quarantine folder, with a list of how to
-              put each one back. Nothing is deleted. A startup entry, a crontab line or a shell startup file is
-              never changed for you: it prints the command that removes it.
-            </p>
-            <p>
-              If it says <em>This machine cannot be trusted until it is rebuilt</em>, quarantine contains it but
-              only a clean reinstall makes it safe. <a href={`${d}/guides/machine/`}>Checking a computer</a>
-            </p>
-          </div>
-
-          <div class="choice">
-            <h4><Icon name="key" size={20} />Your passwords and tokens</h4>
-            <p>
-              Change every one, from a different computer you trust: GitHub tokens and SSH keys, npm and cloud
-              tokens, and the passwords saved in your browser.
-            </p>
-          </div>
-
-          <div class="choice">
-            <h4><Icon name="repo" size={20} />Your repositories</h4>
-            <p class="decide">
-              First, every repository is copied into an evidence folder. Then each infected repository gets{' '}
-              <strong>one of these five</strong>. When <code>restore</code> is offered, pick it.
-            </p>
-            <table class="fixes">
-              <thead>
-                <tr>
-                  <th scope="col">Fix</th>
-                  <th scope="col">What it does</th>
-                  <th scope="col">History rewritten?</th>
-                  <th scope="col">Can you undo it?</th>
-                  <th scope="col">When to pick it</th>
-                </tr>
-              </thead>
-              <tbody>
-                {repoChoices.map((c) => (
-                  <tr class:list={[c.kind && `is-${c.kind}`]}>
-                    <th scope="row" data-label="Fix">
-                      <span class="fix-name">{c.name}</span>
-                      <span class="fix-type">type <code>{c.word}</code></span>
-                      {c.flag && <span class="fix-flag">{c.flag}</span>}
-                    </th>
-                    <td data-label="What it does">{c.what}</td>
-                    <td data-label="History rewritten?" class="hist">{c.history}</td>
-                    <td data-label="Can you undo it?">{c.undo}</td>
-                    <td data-label="When to pick it">{c.when}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p>
-              Each fix shows exactly what would change on GitHub and pushes only after you type <code>yes</code>.
-              Afterwards, delete every local copy and clone it again.{' '}
-              <a href={`${d}/guides/account/`}>A GitHub account</a> · <a href={`${d}/guides/organization/`}>An organisation</a>
-            </p>
-          </div>
-
-          <div class="choice">
-            <h4><Icon name="ci" size={20} />Every future push</h4>
-            <p>
-              Add the scanner to your CI, so a reinfection is caught on the next push.
-            </p>
-          </div>
-          <p class="guide-link">
-            <a href={`${d}/guides/getting-rid-of-polinrider/`}>Read the developer's guide to getting rid of PolinRider</a>
-          </p>
-        </div>
-      </li>
-    </ol>
-    </div>
-  </section>
-
-  <section class="wrap action" aria-labelledby="action-h">
-    <a class="action-row" href={`${base}/github-action/`}>
-      <span class="action-mark" aria-hidden="true"><Icon name="ci" size={22} /></span>
-      <span class="action-body">
-        <strong id="action-h">Keep it out with the GitHub action</strong>
-        <span>Checks every push and pull request with the same scanner, so a reinfection cannot merge.</span>
-      </span>
-      <span class="action-go" aria-hidden="true"><Icon name="arrow" size={20} /></span>
-    </a>
-  </section>
-
-  <section class="wrap safe" aria-labelledby="safe-h">
-    <div class="safe-panel">
-      <div class="safe-intro">
-        <p class="eyebrow">Before you run it</p>
-        <h2 id="safe-h">No risk in running it</h2>
-        <p>
-          It is built for a computer that may already be infected, run by someone under stress. So it looks
-          first, shows you everything and changes only what you agree to.
+  <section class="hero" aria-labelledby="hero-h">
+    <div class="wrap hero-grid">
+      <div class="hero-text">
+        <p class="kind">
+          <span class="kind-mark"><Icon name="shield" size={16} /></span>
+          Free, open source scanner and cleaner
         </p>
-        <p class="small">
-          What it cannot promise: signatures change, so a clean result is about today's signs. Change your
-          passwords anyway if you had a reason to check. <a href={`${d}/project/disclaimer/`}>The full disclaimer</a>
+        <h1 id="hero-h">Find PolinRider.<br /><span class="accent">Remove it safely.</span></h1>
+        <p class="lead">
+          One program finds the PolinRider malware and removes it. It only reads until you type <strong class="yes">yes</strong>,
+          and nothing is deleted.
         </p>
+        <ul class="places" aria-label="Where it cleans">
+          {places.map((p) => (
+            <li>
+              <span class="place-icon"><Icon name={p.icon} size={20} /></span>
+              <span><small>From your</small>{p.name}</span>
+            </li>
+          ))}
+        </ul>
       </div>
-      <ol class="guarantees">
-        {safety.map((g) => (
-          <li>
-            <span class="tick" aria-hidden="true"><Icon name="clean" size={22} /></span>
-            <span><strong>{g.title}</strong>{g.text}</span>
-          </li>
-        ))}
-      </ol>
+
+      <aside class="signs" aria-labelledby="signs-h">
+        <h2 id="signs-h">Signs you have it</h2>
+        <ul>
+          {signs.map((s) => (
+            <li>
+              <a href={s.href}>
+                <Icon name={s.icon} size={16} />
+                <span>
+                  {s.before} {s.ev && <code>{s.ev}</code>} {s.after}
+                </span>
+                <Icon name="arrow" size={14} />
+              </a>
+            </li>
+          ))}
+        </ul>
+      </aside>
     </div>
+  </section>
+
+  <section class="band" aria-label="Usage, version and checks">
+    <div class="wrap band-in">
+      {used && (
+        <p class="count">
+          <strong>{used.total.toLocaleString('en-US')}</strong>
+          <span>times trusted in the last month</span>
+        </p>
+      )}
+      <dl class="fresh">
+        <div>
+          <dt>Version</dt>
+          <dd><a href={newest.href}>{newest.version}</a></dd>
+        </div>
+        <div>
+          <dt>Released</dt>
+          <dd>{longDate(newest.date)}</dd>
+        </div>
+        {review && (
+          <div>
+            <dt>Indicators reviewed</dt>
+            <dd><a href={review.href}>{longDate(review.date)}</a></dd>
+          </div>
+        )}
+      </dl>
+      <div class="verified">
+        <ul>
+          {verified.map((c) => (
+            <li>
+              <a href={c.href} class:list={{ off: !c.ok }}>
+                <Icon name={c.ok ? 'clean' : 'review'} size={18} />
+                {c.label}
+                {c.value && <b>{c.value}</b>}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="how" class="wrap runbook" aria-labelledby="how-h">
+    <p class="eyebrow">The cleanup</p>
+    <h2 id="how-h">Remove PolinRider malware in five steps</h2>
+    <div class="run-grid">
+      <ol class="steps">
+        <li>
+          <span class="n" aria-hidden="true">1</span>
+          <div class="step">
+            <h3>Install it</h3>
+            <RunBlock install />
+          </div>
+        </li>
+        <li>
+          <span class="n" aria-hidden="true">2</span>
+          <div class="step">
+            <h3>Run it</h3>
+            <div class="code-block copy-wrap">
+              <Code code="polinrider" lang="bash" themes={themes} defaultColor={false} />
+            </div>
+            <p>
+              When it asks what to check, type <code>everything</code>.{' '}
+              It checks this computer first, then GitHub.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="n" aria-hidden="true">3</span>
+          <div class="step">
+            <h3>Type <span class="yes">yes</span></h3>
+            <p>
+              It lists what it found and waits.{' '}
+              After <code>yes</code>{' '}it cleans what it can and moves the rest into quarantine.{' '}
+              Every original is kept.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="n" aria-hidden="true">4</span>
+          <div class="step">
+            <h3>Change every key and password</h3>
+            <p>Do it from a different computer you trust.</p>
+            <ul class="keys">
+              <li>GitHub tokens and SSH keys</li>
+              <li>npm tokens and cloud keys</li>
+              <li>Anything in a{' '}<code>.env</code>{' '}file</li>
+              <li>Passwords saved in your browser</li>
+            </ul>
+          </div>
+        </li>
+        <li>
+          <span class="n" aria-hidden="true">5</span>
+          <div class="step">
+            <h3>Clean your repositories</h3>
+            <p>
+              When it moves on to GitHub, pick <code>restore</code>{' '}where it is offered.{' '}
+              Then type <code>yes</code>.
+            </p>
+            <p class="order-note">
+              <Icon name="review" size={18} />
+              <span>Do this last. A computer that is still infected puts the malware back within minutes.</span>
+            </p>
+          </div>
+        </li>
+      </ol>
+
+      <div class="seen">
+        <div class="term">
+          <div class="term-bar">
+            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="term-title">polinrider {newest.version}</span>
+          </div>
+          <pre><span class="pr">$</span> <b>polinrider</b>
+
+  <b>STEP 3 OF 4   Checking this computer</b>
+  <span class="dim">This only reads. Nothing is changed.</span>
+
+  Step 1 of 3  Things that run by themselves
+    <span class="hit">CONFIRMED</span>  a build config carries the payload
+               code/shop/postcss.config.mjs
+    <span class="hit">CONFIRMED</span>  an editor task runs the payload when the folder opens
+               code/shop/.vscode/tasks.json
+  Step 2 of 3  Project files
+    <span class="hit">CONFIRMED</span>  a font file is really a script
+               code/shop/public/fonts/fa-solid-400.woff2
+  Step 3 of 3  Large files against known hashes
+
+  <b>STEP 3 OF 4   What I found</b>
+  Checked 5 files in 1 folder, and this computer.
+      <span class="hit">CONFIRMED</span>   3     the PolinRider payload is here
+
+  I can deal with 3 of the 3 now:
+      strip the payload out of 1 config file
+      move 2 files into quarantine
+
+<span class="good">  Nothing is deleted.</span> Every original is kept in
+  ~/polinrider-quarantine-20261204T134452Z
+
+  Type <span class="w">yes</span> to do it.
+  Type no to leave everything as it is.
+  Type details to see every finding first.
+  <span class="pr">&gt;</span> <b>yes</b>
+
+<span class="good">  Done.</span>
+      stripped   ~/code/shop/postcss.config.mjs
+      moved      ~/code/shop/.vscode/tasks.json
+      moved      ~/code/shop/public/fonts/fa-solid-400.woff2
+<span class="good">  Checked again. No confirmed finding is left in what was checked.</span></pre>
+        </div>
+      </div>
+    </div>
+    <p class="after">
+      A clean result covers today's signs. If you had a reason to check, change your keys and passwords anyway.{' '}
+      <a href={`${d}/guides/getting-rid-of-polinrider/`}>The full cleanup checklist</a>
+    </p>
   </section>
 
   <section class="wrap trust" aria-labelledby="trust-h">
     <div class="trust-head">
       <div>
-        <p class="eyebrow">Check it, do not take our word</p>
-        <h2 id="trust-h">Why you can trust it</h2>
+        <h2 id="trust-h">Why you can trust this scanner</h2>
+        <p class="trust-lead">Proof you can check before you run it.</p>
       </div>
-      <a class="pill" href={`${d}/reference/verifying/`}>Verify it yourself <Icon name="arrow" size={18} /></a>
+      <a class="textlink" href={`${d}/reference/verifying/`}>Verify it yourself <Icon name="arrow" size={16} /></a>
     </div>
-    <ul class="proof">
-      {trust.map((t) => (
+
+    <div class="bento">
+      <article class="tile span-6">
+        <p class="ttag"><Icon name="eye" size={15} />On your computer</p>
+        <h3>Nothing changes until you type <span class="yes">yes</span></h3>
+        <pre class="snip">Type <span class="w">yes</span> to do it.
+Type no to leave everything as it is.
+Type details to see every finding first.
+<span class="pr">&gt;</span> <b>yes</b></pre>
+        <p class="cap">Every check only reads. You decide what changes.</p>
+      </article>
+
+      <article class="tile span-6">
+        <p class="ttag"><Icon name="repo" size={15} />On GitHub</p>
+        <h3>You see every change first</h3>
+        <pre class="snip"><b>This would change, on GitHub:</b>
+  undoes the push of 11 September by alice
+  2 commits pushed since then stop being reachable.
+<span class="w">Nothing has been pushed yet.</span></pre>
+        <p class="cap">Every push carries a lease, so newer work is never overwritten.</p>
+      </article>
+
+      <article class="tile span-6">
+        <p class="ttag"><Icon name="box" size={15} />Quarantine</p>
+        <h3>Nothing is deleted</h3>
+        <pre class="snip"><span class="w">Nothing is deleted.</span> Every original is kept in
+~/polinrider-quarantine-20261204T134452Z
+
+  <span class="dim">moved</span>   ~/code/shop/.vscode/tasks.json
+  <span class="dim">moved</span>   ~/code/shop/public/fonts/fa-solid-400.woff2</pre>
+        <p class="cap">Each quarantine folder has a RESTORE.txt for putting files back.</p>
+      </article>
+
+      <article class="tile span-6">
+        <p class="ttag"><Icon name="signature" size={15} />Releases</p>
+        <h3>Every release is attested</h3>
+        <div class="code-block copy-wrap verify"><pre>{attest}</pre></div>
+        <p class="cap">Build provenance and SHA256SUMS on every release. <a href={`${d}/reference/verifying/`}>How to verify</a></p>
+      </article>
+
+      <article class="tile span-3 stat">
+        <p class="ttag"><Icon name="key" size={15} />Commits</p>
+        <p class="fig"><Icon name="clean" size={28} />Signed</p>
+        <p class="cap">Every commit on main. <a href={`${REPO_URL}/commits/main`}>History</a></p>
+      </article>
+
+      <article class="tile span-3 stat">
+        <p class="ttag"><Icon name="shield" size={15} />Security checks</p>
+        <p class="fig">{scorecard ? scorecard.value : 'Public'}<small>{scorecard ? 'OpenSSF Scorecard' : ''}</small></p>
+        <p class="cap">
+          {runs.map((c, n) => <>{n ? ' · ' : ''}<a href={c.href}>{c.label} {c.value}</a></>)}
+          {scorecard && <>{runs.length ? ' · ' : ''}<a href={scorecard.href}>Report</a></>}
+        </p>
+      </article>
+
+      <article class="tile span-3 stat">
+        <p class="ttag"><Icon name="scan" size={15} />Real cleanup</p>
+        <p class="fig">57<small>repositories</small></p>
+        <p class="cap">304 refs, cleaned on the author's own account.</p>
+      </article>
+
+      {review && (
+        <article class="tile span-3 stat">
+          <p class="ttag"><Icon name="calendar" size={15} />Indicators</p>
+          <p class="fig">{shortDate(review.date)}</p>
+          <p class="cap">Reviewed every week. <a href={`${base}/indicator-reviews/`}>Every review</a></p>
+        </article>
+      )}
+    </div>
+
+    <p class="also">
+      MIT licence. Built and maintained by <a href={`${base}/about/`}>Mandeep Singh</a>, an AI architect with 16+
+      years of experience.
+    </p>
+  </section>
+
+  <div id="about" class="calm">
+    <section class="wrap about" aria-labelledby="about-h">
+      <p class="eyebrow">The scanner</p>
+      <h2 id="about-h">One program for your computer and your GitHub</h2>
+      <p class="about-lead">
+        {answer}{' '}
+        <a href={`${base}/what-is-polinrider/`}>Read more<span class="sr-only"> about PolinRider</span></a>
+      </p>
+    </section>
+
+  <section class="wrap features" aria-labelledby="features-h">
+    <h2 id="features-h">What it checks</h2>
+    <ul class="cards">
+      {checks.map((c) => (
         <li>
-          <span class="picon"><Icon name={t.icon} size={22} /></span>
-          <strong>{t.title}</strong>
-          <span>{t.text}</span>
+          <a class="card" href={c.href}>
+            <span class="picon"><Icon name={c.icon} size={22} /></span>
+            <strong>{c.label}</strong>
+            <span>{c.text}</span>
+          </a>
         </li>
       ))}
     </ul>
-    <p class="small center-line">
-      Every week's indicator review is public: <a href={`${base}/indicator-reviews/`}>read them all</a>.
-    </p>
-    <div class="badge-row">
-      <Badges size="lg" center exclude={['License', 'Platforms']} />
+  </section>
+
+  <section class="wrap iocs" aria-labelledby="iocs-h">
+    <div class="trust-head">
+      <div>
+        <h2 id="iocs-h">What the scan looks for</h2>
+        <p class="trust-lead">
+          {iocTotal > 0 && <>{iocTotal.toLocaleString('en-US')} indicators, each from published research and{' '}</>}
+          <a href={`${base}/indicator-reviews/`}>reviewed every week</a>.
+        </p>
+      </div>
+      <a class="textlink" href={`${base}/what-is-polinrider/indicators/`}>Every indicator and its source <Icon name="arrow" size={16} /></a>
+    </div>
+    <div class="bento">
+      {iocGroups.map((g) => (
+        <article class="tile span-4">
+          <p class="ttag">{g.tag}</p>
+          <h3>{g.name}</h3>
+          {g.count > 0 && <p class="fig">{g.count}<small>{g.count === 1 ? 'indicator' : 'indicators'}</small></p>}
+          {g.ex && <p class="ex"><code>{g.ex}</code></p>}
+          <p class="cap">{g.text}</p>
+        </article>
+      ))}
+    </div>
+    <ul class="method">
+      {method.map((m) => (
+        <li>
+          <Icon name="clean" size={18} />
+          <span><strong>{m.title}</strong>{m.text}</span>
+        </li>
+      ))}
+    </ul>
+  </section>
+
+
+  </div>
+
+  <section class="keepout" aria-labelledby="keepout-h">
+    <div class="wrap keepout-in">
+      <div class="keepout-text">
+        <p class="eyebrow">After the cleanup</p>
+        <h2 id="keepout-h">Keep PolinRider out with the GitHub action</h2>
+        <p class="keepout-lead">
+          The same scanner checks every push and pull request, so an infected change cannot merge.
+        </p>
+        <ol class="ksteps">
+          {actionSteps.map((st, n) => (
+            <li>
+              <span class="kn" aria-hidden="true">{n + 1}</span>
+              <span><strong>{st.title}</strong>{st.text}</span>
+            </li>
+          ))}
+        </ol>
+        <div class="keepout-ctas">
+          <a class="pill" href={`${base}/docs/action/setup/`}>Set up the action <Icon name="arrow" size={18} /></a>
+          <a class="textlink" href={MARKETPLACE}>On the GitHub Marketplace <Icon name="arrow" size={16} /></a>
+        </div>
+      </div>
+      <div class="keepout-code">
+        <p class="ttag"><Icon name="ci" size={15} />.github/workflows/polinrider.yml</p>
+        <div class="kcode">
+          <Code code={actionWorkflow} lang="yaml" themes={themes} defaultColor={false} />
+        </div>
+      </div>
+    </div>
+    <div class="wrap">
+      <ul class="kpromises">
+        {actionPromises.map((pr) => (
+          <li class="tile">
+            <p class="ttag"><Icon name={pr.icon} size={15} />{pr.tag}</p>
+            <strong>{pr.title}</strong>
+            <span>{pr.text}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   </section>
 
-  <section class="wrap latest" aria-labelledby="latest-h">
-    <div class="latest-head">
-      <h2 id="latest-h">Latest</h2>
-      <a class="textlink" href={`${base}/updates/`}>All updates <Icon name="arrow" size={16} /></a>
+  <section class="updates" aria-labelledby="latest-h">
+    <div class="wrap latest">
+      <div class="latest-head">
+        <div>
+          <p class="eyebrow">Updates</p>
+          <h2 id="latest-h">Latest updates</h2>
+          <p class="latest-lead">Releases, weekly indicator reviews and articles worth reading.</p>
+        </div>
+        <a class="textlink" href={`${base}/updates/`}>All updates <Icon name="arrow" size={16} /></a>
+      </div>
+      <UpdatesTimeline items={latest} />
     </div>
-    <UpdatesTimeline items={latest} />
   </section>
 </Base>
 
-<script>
-  // A check button sets the word to type in step 2, then the link scrolls
-  // there. Without JavaScript step 2 lists all three words.
-  const word = document.querySelector<HTMLElement>('[data-answer-word]');
-  const others = document.querySelector<HTMLElement>('[data-answer-others]');
-  for (const a of document.querySelectorAll<HTMLAnchorElement>('.check[data-answer]')) {
-    a.addEventListener('click', () => {
-      if (word) word.textContent = a.dataset.answer ?? 'computer';
-      if (others) others.hidden = true;
-    });
-  }
-</script>
 
 <style>
   code {
@@ -396,96 +571,207 @@ const trust = [
     font-size: var(--text-sm);
   }
 
-  /* Hero */
+
+  /* The hero: what this is and the three places it cleans. Beside it, the
+   * signs someone may have arrived with before they know the name. */
   .hero {
     position: relative;
     isolation: isolate;
-    overflow-x: clip;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding-block: clamp(3rem, 8vw, 5.5rem) 1rem;
-    text-align: center;
+    padding-block: clamp(2.75rem, 5vw, 3.75rem) clamp(2.75rem, 5vw, 3.5rem);
   }
-  /* A soft glow of the brand colour behind the headline. */
+  /* A fine dot grid, fading out down the page. */
   .hero::before {
     content: '';
     position: absolute;
     z-index: -1;
-    top: 0;
-    left: 50%;
-    width: min(60rem, 120vw);
-    height: 28rem;
-    transform: translateX(-50%);
-    background: radial-gradient(ellipse at 50% 35%, var(--pr-glow), transparent 65%);
+    inset: 0;
+    background-image: radial-gradient(var(--pr-border-strong) 1px, transparent 1.2px);
+    background-size: 22px 22px;
+    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.5), transparent);
     pointer-events: none;
   }
-  /* One quiet line above the headline, between two hairlines. */
-  .kicker {
+  .hero-grid {
+    display: grid;
+    gap: clamp(2rem, 5vw, 4rem);
+    align-items: center;
+  }
+  @media (min-width: 62rem) {
+    .hero-grid {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 22rem);
+    }
+  }
+  .hero-text {
+    min-width: 0;
+  }
+  .kind {
     display: flex;
     align-items: center;
-    gap: 0.875rem;
-    margin: 0 0 1.5rem;
-    color: var(--pr-muted);
+    gap: 0.6rem;
+    margin: 0 0 1.1rem;
+    color: var(--pr-accent);
+    font-family: var(--font-mono);
     font-size: 0.8125rem;
     font-weight: 600;
     letter-spacing: 0.08em;
-    line-height: 1.4;
     text-transform: uppercase;
-    text-wrap: balance;
   }
-  .kicker::before,
-  .kicker::after {
-    content: '';
+  .kind-mark {
+    display: grid;
     flex: none;
-    width: 2rem;
-    height: 1px;
-    background: var(--pr-border-strong);
-  }
-  /* On a phone the line wraps, so the hairlines would float away from it. */
-  @media (max-width: 30rem) {
-    .kicker {
-      display: block;
-      max-width: 22rem;
-      font-size: 0.75rem;
-    }
-    .kicker::before,
-    .kicker::after {
-      content: none;
-    }
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: var(--pr-radius-sm);
+    background: var(--pr-accent);
+    color: var(--pr-bg);
   }
   h1 {
-    max-width: 22ch;
     margin: 0;
-    font-size: clamp(2.25rem, 1.2rem + 4.2vw, 4rem);
-    line-height: 1.06;
-    letter-spacing: -0.035em;
+    font-size: clamp(2.5rem, 1.3rem + 4.6vw, 4.25rem);
+    font-weight: 700;
+    line-height: 1.02;
+    letter-spacing: -0.045em;
+    text-wrap: nowrap;
   }
   .accent {
     color: var(--pr-accent);
   }
-  .tagline {
-    max-width: 38rem;
+  .lead {
+    max-width: 34rem;
     margin: 1.25rem 0 0;
-    font-size: clamp(1.125rem, 1rem + 0.5vw, 1.3125rem);
+    font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.1875rem);
     line-height: 1.5;
-    text-wrap: balance;
   }
-  .checks {
+  /* Where it cleans: one box, three cells. */
+  .places {
+    display: grid;
+    margin: 1.5rem 0 0;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--pr-border-strong);
+    border-radius: 12px;
+    background: var(--pr-calm);
+    list-style: none;
+  }
+  .places li {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    color: var(--pr-heading);
+    font-size: 0.9375rem;
+    font-weight: 650;
+    line-height: 1.25;
+  }
+  .places li + li {
+    border-top: 1px solid var(--pr-border);
+  }
+  .places small {
+    display: block;
+    color: var(--pr-muted);
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+  .place-icon {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: var(--pr-radius-sm);
+    background: var(--pr-heading);
+    color: var(--pr-bg);
+  }
+  @media (min-width: 40rem) {
+    .places {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .places li + li {
+      border-top: 0;
+      border-inline-start: 1px solid var(--pr-border);
+    }
+  }
+
+  /* Under the hero: how much it is used, how fresh it is, what checks it. */
+  .band {
+    border-block: 1px solid var(--pr-border);
+    background: var(--pr-calm);
+  }
+  .band-in {
+    display: grid;
+    gap: 1.25rem 2.5rem;
+    align-items: center;
+    padding-block: 1.25rem;
+  }
+  @media (min-width: 62rem) {
+    .band-in {
+      grid-template-columns: auto auto minmax(0, 1fr);
+    }
+    .fresh,
+    .verified {
+      padding-inline-start: 2.5rem;
+      border-inline-start: 1px solid var(--pr-border-strong);
+    }
+  }
+  .count {
+    display: grid;
+    gap: 0.2rem;
+    margin: 0;
+  }
+  .count strong {
+    color: var(--pr-heading);
+    font-size: clamp(2rem, 1.6rem + 1.6vw, 2.625rem);
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+  .count span {
+    color: var(--pr-text);
+    font-size: var(--text-sm);
+    font-weight: 550;
+  }
+  .fresh {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0;
+  }
+  .fresh div {
+    display: flex;
+    gap: 0.75rem;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .fresh dt {
+    color: var(--pr-muted);
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .fresh dd {
+    margin: 0;
+    color: var(--pr-heading);
+    font-size: var(--text-sm);
+    font-weight: 650;
+  }
+  .fresh a {
+    color: inherit;
+  }
+  .verified ul {
     display: flex;
     flex-wrap: wrap;
-    justify-content: center;
-    gap: 0.625rem;
-    margin-top: 2rem;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
-  /* The home page's buttons: quiet by default, the first check filled.
-   * 44px tall at least, for a finger. */
-  .btn {
+  .verified li a {
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
-    min-height: 2.75rem;
-    padding: 0.5rem 1.05rem;
+    padding: 0.45rem 0.9rem 0.45rem 0.65rem;
     border: 1px solid var(--pr-border-strong);
     border-radius: 999px;
     background: var(--pr-bg);
@@ -493,502 +779,605 @@ const trust = [
     font-size: 0.9375rem;
     font-weight: 600;
     line-height: 1.3;
-    text-align: start;
     text-decoration: none;
   }
-  .btn :global(svg) {
-    flex: none;
+  .verified li a:hover {
+    border-color: var(--pr-accent);
   }
-  .btn:hover {
-    border-color: var(--pr-heading);
+  .verified li :global(svg) {
+    color: var(--pr-clean);
+  }
+  .verified li b {
+    color: var(--pr-clean);
+    font-weight: 700;
+  }
+  .verified .off :global(svg),
+  .verified .off b {
+    color: var(--pr-bad);
+  }
+  .yes {
+    border: 0;
+    background: none;
+    color: var(--pr-accent);
+    font-weight: 700;
+  }
+  .facts a:hover {
     color: var(--pr-heading);
-  }
-  /* On a phone the three stack at one width, so they read as a list. */
-  @media (max-width: 40rem) {
-    .checks {
-      flex-direction: column;
-      width: min(100%, 20rem);
-    }
-    .check {
-      justify-content: center;
-    }
-  }
-  .check:first-child {
-    border-color: var(--pr-pill-bg);
-    background: var(--pr-pill-bg);
-    color: var(--pr-pill-text);
-  }
-  .check:first-child:hover {
-    color: var(--pr-pill-text);
-    opacity: 0.88;
-  }
-  .hero-foot {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem 1.75rem;
-    margin-top: 1.75rem;
-  }
-  .hero-foot :global(.last-updated) {
-    margin: 0;
   }
 
-  /* What is PolinRider?, in one sentence: the page's quotable answer
-   * (threat-data.ts) and a link, on one quiet line under the hero, the
-   * width of How it works. No box, no icon, no button. */
-  .intro {
-    max-width: calc(46rem + 2 * var(--gutter));
-    margin-top: clamp(2rem, 5vw, 3rem);
-    text-align: center;
+  .signs {
+    padding: 1rem 1.25rem 0.4rem;
+    border: 1px solid var(--pr-border-strong);
+    border-radius: 12px;
+    background: var(--pr-calm);
   }
-  .intro p {
+  .signs h2 {
+    margin: 0 0 0.35rem;
+    color: var(--pr-bad);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .signs ul {
     margin: 0;
-    color: var(--pr-text);
-    font-size: 1rem;
-    line-height: 1.65;
-    text-wrap: balance;
+    padding: 0;
+    list-style: none;
   }
-  .intro strong {
-    color: var(--pr-heading);
+  .signs li + li {
+    border-top: 1px solid var(--pr-border);
   }
-  .intro a {
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  /* The GitHub action: one row the width of How it works, linking its
-   * page. The whole row is the link. */
-  .action {
-    max-width: calc(56rem + 2 * var(--gutter));
-    margin-top: clamp(1rem, 3vw, 2rem);
-  }
-  .action-row {
-    display: flex;
+  .signs a {
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr) auto;
+    gap: 0.7rem;
     align-items: center;
-    gap: 1rem;
-    padding: 1.1rem 1.25rem;
-    border: 1px solid var(--pr-border);
-    border-radius: var(--pr-radius);
-    background: var(--pr-tint);
-    color: var(--pr-text);
+    padding-block: 0.6rem;
+    color: var(--pr-heading);
+    font-size: var(--text-sm);
+    line-height: 1.35;
     text-decoration: none;
   }
-  .action-row:hover {
-    border-color: var(--pr-accent);
-    color: var(--pr-text);
+  .signs a > :global(svg:first-child) {
+    color: var(--pr-bad);
   }
-  .action-mark {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 2.75rem;
-    height: 2.75rem;
-    border-radius: var(--pr-radius-sm);
-    background: var(--pr-accent-bg);
+  .signs a > :global(svg:last-child) {
+    color: var(--pr-muted);
+  }
+  .signs a:hover > :global(svg:last-child) {
     color: var(--pr-accent);
   }
-  .action-body {
-    display: grid;
-    flex: 1;
-    gap: 0.15rem;
-    min-width: 0;
-    line-height: 1.5;
+  .signs code {
+    font-weight: 600;
   }
-  .action-body strong {
-    color: var(--pr-heading);
-    font-size: 1.0625rem;
-  }
-  .action-go {
-    flex: none;
-    color: var(--pr-accent);
-  }
-  @media (max-width: 40rem) {
-    .action-row {
-      align-items: flex-start;
-      gap: 0.875rem;
-      padding: 1rem;
-    }
-    .action-mark {
-      width: 2.25rem;
-      height: 2.25rem;
-    }
-    .action-body span {
-      font-size: 0.9375rem;
-    }
-    .action-go {
-      align-self: center;
-    }
-  }
-  /* How it works */
-  .how-inner {
-    max-width: 56rem;
-    margin-inline: auto;
-  }
-  .how {
-    margin-top: clamp(3rem, 7vw, 5rem);
+
+  /* The cleanup: five steps from the install, beside a real run. */
+  .runbook {
+    margin-top: clamp(2rem, 4vw, 2.5rem);
+    padding-bottom: clamp(3rem, 7vw, 5rem);
     scroll-margin-top: calc(var(--nav-height) + 1rem);
   }
+  /* Every section label on this page in the same mono face. */
+  .eyebrow {
+    font-family: var(--font-mono);
+    letter-spacing: 0.08em;
+  }
+  .runbook > h2 {
+    font-size: clamp(1.625rem, 1.3rem + 1.3vw, 2.125rem);
+    letter-spacing: -0.03em;
+  }
+  .run-grid {
+    display: grid;
+    gap: 2rem clamp(2rem, 5vw, 4.5rem);
+    align-items: start;
+    margin-top: clamp(1.25rem, 3vw, 1.75rem);
+  }
+  /* Side by side only where the install line still fits on one line. */
+  @media (min-width: 72rem) {
+    .run-grid {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 30.5rem);
+    }
+    .seen {
+      position: sticky;
+      top: calc(var(--nav-height) + 1.5rem);
+      margin-top: 1.5rem;
+    }
+  }
   .steps {
-    max-width: 56rem;
-    margin: 2rem 0 0;
+    margin: 0;
     padding: 0;
     list-style: none;
   }
   .steps > li {
-    position: relative;
     display: grid;
-    grid-template-columns: 2.5rem minmax(0, 1fr);
-    gap: 0 1.25rem;
-    padding-bottom: 2.5rem;
+    grid-template-columns: 2.25rem minmax(0, 1fr);
+    gap: 1.1rem;
+    padding-block: 1.35rem;
+    border-top: 1px solid var(--pr-border);
   }
-  .steps > li::after {
-    content: '';
-    position: absolute;
-    top: 2.75rem;
-    bottom: 0.5rem;
-    left: 1.25rem;
-    width: 1px;
-    background: var(--pr-border);
-  }
-  .steps > li:last-child::after {
-    display: none;
+  .steps > li:last-child {
+    padding-bottom: 0;
   }
   .n {
     display: grid;
     place-items: center;
-    width: 2.5rem;
-    height: 2.5rem;
-    border: 1px solid var(--pr-accent);
-    border-radius: 50%;
-    background: var(--pr-accent-bg);
-    color: var(--pr-accent);
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: var(--pr-radius-sm);
+    background: var(--pr-heading);
+    color: var(--pr-bg);
+    font-family: var(--font-mono);
+    font-size: 0.9375rem;
     font-weight: 700;
-  }
-  .n.bad {
-    border-color: var(--pr-bad-border);
-    background: var(--pr-bad-bg);
-    color: var(--pr-bad);
   }
   .step {
     min-width: 0;
   }
   .step h3 {
-    margin: 0.4rem 0 0.6rem;
-    font-size: 1.375rem;
+    margin: 0.2rem 0 0;
+    font-size: clamp(1.25rem, 1.15rem + 0.5vw, 1.4375rem);
   }
-  .step p {
-    margin: 0.6rem 0 0;
+  .step p,
+  .step .keys {
+    max-width: 34rem;
+    margin: 0.75rem 0 0;
   }
-  .step :global(.run-block),
-  .step .code-block {
-    margin-top: 0.9rem;
+  .step p code,
+  .step li code {
+    margin-inline: 0.1em;
+    padding: 0.1em 0.4em;
   }
-  .step .code-block :global(pre) {
-    margin: 0;
-    padding: 0.9rem 6.5rem 0.9rem 1.25rem;
-    border: 1px solid var(--pr-border);
-    border-radius: var(--pr-radius);
-    background: var(--pr-code-bg) !important;
-    font-size: 1.0625rem;
-    line-height: 1.75;
-  }
-  .step .code-block :global(.copy-btn) {
-    opacity: 1;
-  }
-  .answers {
+  .step .keys {
     display: grid;
-    gap: 0.75rem;
-    margin-top: 1rem;
-  }
-  @media (min-width: 46rem) {
-    .answers {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-  }
-  .answer {
-    padding: 1rem 1.1rem;
-    border: 1px solid var(--b);
-    border-radius: var(--pr-radius);
-    background: var(--bg);
-    font-size: 0.9375rem;
-    line-height: 1.5;
-  }
-  .answer p {
-    margin: 0.5rem 0 0;
-  }
-  .answer .ah {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin: 0;
-    color: var(--c);
-  }
-  .ah strong {
-    color: var(--c);
-    font-size: 1.125rem;
-  }
-  .order-note {
-    padding: 0.8rem 1rem;
-    border-inline-start: 3px solid var(--pr-review);
-    border-radius: var(--pr-radius-sm);
-    background: var(--pr-review-bg);
-    font-size: 0.9375rem;
-  }
-  .choice {
-    margin-top: 1.5rem;
-  }
-  .choice h4 {
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    margin: 0;
-    color: var(--pr-heading);
-    font-size: 1.125rem;
-  }
-  .choice h4 :global(svg) {
-    box-sizing: content-box;
-    padding: 0.35rem;
-    border-radius: 8px;
-    background: var(--pr-accent-bg);
-    color: var(--pr-accent);
-  }
-  .choice p {
-    font-size: 1rem;
-  }
-  /* The repository fixes: one comparison table. Restore is the recommended
-   * row, erase is flagged for rewriting history, archive and skip are quiet.
-   * On a phone each row becomes a block with a label on every line. */
-  .decide {
-    margin-top: 0.6rem !important;
-  }
-  .fixes {
-    width: 100%;
-    margin-top: 1rem;
-    border-collapse: separate;
-    border-spacing: 0;
-    border: 1px solid var(--pr-border);
-    border-radius: var(--pr-radius);
-    font-size: 0.9375rem;
-    line-height: 1.5;
-    overflow: hidden;
-  }
-  .fixes th,
-  .fixes td {
-    padding: 0.85rem 0.9rem;
-    border-bottom: 1px solid var(--pr-border);
-    text-align: start;
-    vertical-align: top;
-  }
-  .fixes tbody tr:last-child > * {
-    border-bottom: 0;
-  }
-  .fixes thead th {
-    background: var(--pr-surface);
-    color: var(--pr-muted);
-    font-size: 0.75rem;
-    font-weight: 650;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    white-space: nowrap;
-  }
-  .fixes tbody th {
-    min-width: 8.5rem;
-    font-weight: 400;
-  }
-  .fix-name {
-    display: block;
-    color: var(--pr-heading);
-    font-size: 1.0625rem;
-    font-weight: 700;
-  }
-  .fix-type {
-    display: inline-block;
-    margin-top: 0.25rem;
-    font-size: 0.8125rem;
-  }
-  .fix-flag {
-    display: block;
-    width: max-content;
-    margin-top: 0.45rem;
-    padding: 0.1rem 0.55rem;
-    border-radius: 999px;
-    font-size: 0.75rem;
-    font-weight: 700;
-  }
-  .is-best > * {
-    background: var(--pr-clean-bg);
-  }
-  .is-best th {
-    box-shadow: inset 4px 0 0 var(--pr-clean);
-  }
-  .is-best .fix-flag {
-    background: var(--pr-clean);
-    color: var(--pr-bg);
-  }
-  .is-warn th {
-    box-shadow: inset 4px 0 0 var(--pr-review);
-  }
-  .is-warn .fix-flag {
-    background: var(--pr-review-bg);
-    color: var(--pr-review);
-    box-shadow: inset 0 0 0 1px var(--pr-review-border);
-  }
-  .is-warn .hist {
-    color: var(--pr-review);
-    font-weight: 650;
-  }
-  .is-quiet td,
-  .is-quiet .fix-name {
-    color: var(--pr-muted);
-  }
-  @media (max-width: 52rem) {
-    .fixes,
-    .fixes tbody,
-    .fixes tr,
-    .fixes th,
-    .fixes td {
-      display: block;
-    }
-    .fixes thead {
-      display: none;
-    }
-    .fixes {
-      border: 0;
-      overflow: visible;
-    }
-    .fixes tr {
-      margin-bottom: 0.75rem;
-      border: 1px solid var(--pr-border);
-      border-radius: var(--pr-radius);
-      overflow: hidden;
-    }
-    .fixes th,
-    .fixes td {
-      padding: 0.55rem 0.9rem;
-      border-bottom: 0;
-    }
-    .fixes tbody th {
-      padding-top: 0.9rem;
-    }
-    .fixes td::before {
-      content: attr(data-label);
-      display: block;
-      color: var(--pr-muted);
-      font-size: 0.75rem;
-      font-weight: 650;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-    }
-    .fixes td:last-child {
-      padding-bottom: 0.9rem;
-    }
-  }
-
-  /* No risk in running it */
-  .safe {
-    margin-top: clamp(3rem, 7vw, 5rem);
-  }
-  .safe-panel {
-    display: grid;
-    gap: 2rem;
-    padding: clamp(1.5rem, 4vw, 2.5rem);
-    border: 1px solid var(--pr-clean-border);
-    border-radius: calc(var(--pr-radius) + 6px);
-    background: var(--pr-clean-bg);
-  }
-  @media (min-width: 60rem) {
-    .safe-panel {
-      grid-template-columns: 2fr 3fr;
-      gap: 3rem;
-    }
-  }
-  .safe-intro p {
-    margin: 0.9rem 0 0;
-  }
-  .guarantees {
-    display: grid;
-    gap: 0;
-    margin: 0;
+    gap: 0.35rem;
     padding: 0;
     list-style: none;
   }
-  .guarantees li {
+  .step .keys li {
+    position: relative;
+    padding-inline-start: 1.1rem;
+  }
+  .step .keys li::before {
+    content: '';
+    position: absolute;
+    top: 0.7em;
+    left: 0.2rem;
+    width: 0.35rem;
+    height: 0.35rem;
+    border-radius: 50%;
+    background: var(--pr-accent);
+  }
+  .step :global(.run-block),
+  .step .code-block {
+    max-width: 40rem;
+    margin-top: 0.75rem;
+  }
+  .step :global(.run-block pre),
+  .step .code-block :global(pre) {
+    padding-right: 4.5rem;
+    font-size: 0.9375rem;
+  }
+  .step .code-block :global(pre) {
+    margin: 0;
+    padding-block: 0.9rem;
+    padding-left: 1.25rem;
+    border: 1px solid var(--pr-border);
+    border-radius: var(--pr-radius);
+    background: var(--pr-code-bg) !important;
+    line-height: 1.75;
+  }
+  .step .code-block :global(.copy-btn),
+  .step :global(.run-block .copy-btn) {
+    top: 0.5rem;
+    right: 0.5rem;
+    gap: 0.25rem;
+    padding: 0.2rem 0.5rem;
+    font-size: 0.75rem;
+    opacity: 1;
+  }
+  .step :global(.copy-btn svg) {
+    width: 14px;
+    height: 14px;
+  }
+  /* A tablet or wider: a command stays on one line, and scrolls if it must.
+   * !important: the code block sets pre-wrap inline. */
+  @media (min-width: 40rem) {
+    .step :global(.run-block pre) {
+      overflow-x: auto;
+      white-space: pre !important;
+      overflow-wrap: normal;
+    }
+    /* One line each, so the Copy button sits on its centre line. */
+    .step .code-block :global(.copy-btn),
+    .step :global(.run-block .copy-btn) {
+      top: 50%;
+      transform: translateY(-50%);
+    }
+  }
+  /* A phone: the install line breaks after `install`, never inside the name. */
+  @media (max-width: 40rem) {
+    .step :global(.run-block pre) {
+      padding-inline: 1rem;
+      font-size: 0.875rem;
+    }
+    .kind {
+      font-size: 0.6875rem;
+      letter-spacing: 0.04em;
+    }
+  }
+  .step .order-note {
     display: flex;
-    gap: 0.9rem;
-    padding: 1rem 0;
-    border-bottom: 1px solid var(--pr-clean-border);
+    gap: 0.6rem;
+    color: var(--pr-bad);
+    font-size: var(--text-sm);
+    font-weight: 600;
   }
-  .guarantees li:first-child {
-    padding-top: 0;
+  .order-note :global(svg) {
+    flex: none;
+    margin-top: 0.15rem;
   }
-  .guarantees li:last-child {
-    border-bottom: 0;
-    padding-bottom: 0;
+  /* The closing note under the steps and the run, across the full width. */
+  .after {
+    margin: 2rem 0 0;
+    color: var(--pr-muted);
+    font-size: var(--text-sm);
+    text-align: center;
   }
+
+  /* A real run, from the command to the result. Dark in both themes. */
+  .term {
+    overflow: hidden;
+    border: 1px solid var(--pr-term-border);
+    border-radius: 12px;
+    background: var(--pr-term-bg);
+    box-shadow: 0 24px 40px -28px rgb(27 22 19 / 0.55);
+  }
+  .term-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.55rem 0.9rem;
+    background: var(--pr-term-bar);
+  }
+  .lights {
+    display: inline-flex;
+    gap: 0.4rem;
+  }
+  .lights i {
+    width: 0.65rem;
+    height: 0.65rem;
+    border-radius: 50%;
+    background: var(--pr-term-dim);
+    opacity: 0.5;
+  }
+  .term-title {
+    color: var(--pr-term-dim);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+  }
+  .term pre {
+    margin: 0;
+    padding: 0.9rem 1rem 1rem;
+    overflow-x: auto;
+    color: var(--pr-term-text);
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    line-height: 1.65;
+  }
+  .term pre b {
+    color: #fff;
+    font-weight: 700;
+  }
+  .term .dim {
+    color: var(--pr-term-dim);
+  }
+  .term .hit {
+    color: var(--pr-term-bad);
+    font-weight: 700;
+  }
+  .term .w,
+  .term .pr,
+  .term .good {
+    color: var(--pr-term-good);
+    font-weight: 600;
+  }
+  @media (max-width: 40rem) {
+    .term pre {
+      font-size: 0.65625rem;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  /* The scanner itself, on a calmer ground than the cleanup above it. */
+  .calm {
+    padding-block: clamp(3rem, 7vw, 5rem);
+    border-top: 1px solid var(--pr-border);
+    background: var(--pr-calm);
+    scroll-margin-top: var(--nav-height);
+  }
+  .about h2 {
+    max-width: 22ch;
+    margin-top: 0.5rem;
+  }
+  .about-lead {
+    max-width: 58rem;
+    margin: 1rem 0 0;
+  }
+  /* What it checks: one card per answer, each linking its guide. */
+  .features {
+    margin-top: clamp(2rem, 5vw, 3rem);
+  }
+  .cards {
+    display: grid;
+    gap: 1rem;
+    margin: 1.5rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  @media (min-width: 40rem) {
+    .cards {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+  @media (min-width: 66rem) {
+    .cards {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+  .card {
+    display: grid;
+    align-content: start;
+    gap: 0.4rem;
+    height: 100%;
+    padding: 1.4rem;
+    border: 1px solid var(--pr-border);
+    border-radius: var(--pr-radius);
+    background: var(--pr-bg);
+    color: var(--pr-text);
+    font-size: 0.9375rem;
+    line-height: 1.55;
+    text-decoration: none;
+  }
+  .card:hover {
+    border-color: var(--pr-accent);
+    color: var(--pr-text);
+  }
+  .card strong {
+    margin-top: 0.5rem;
+    color: var(--pr-heading);
+    font-size: 1.0625rem;
+  }
+
+
+  /* The GitHub action: one row, linking its
+   * page. The whole row is the link. */
+
+
   .tick {
     flex: none;
     color: var(--pr-clean);
   }
-  .guarantees strong {
-    display: block;
-    margin-bottom: 0.2rem;
-    color: var(--pr-heading);
-    font-size: 1.0625rem;
-  }
 
-  /* Why you can trust it */
-  /* A tinted band behind the trust section, full width. */
+  /* Check it before you run it: proof tiles on the page's own ground. Every
+   * tile has the same anatomy (tag, heading or figure, artefact, caption), so
+   * a row lines up across its tiles. */
   .trust {
-    margin-top: clamp(3rem, 7vw, 5rem);
-    padding-block: clamp(2.5rem, 6vw, 4rem);
-    box-shadow: 0 0 0 100vmax var(--pr-tint);
-    clip-path: inset(0 -100vmax);
-    background: var(--pr-tint);
+    padding-block: clamp(3rem, 7vw, 5rem);
+    border-top: 1px solid var(--pr-border);
+  }
+  .trust h2 {
+    font-size: clamp(1.625rem, 1.3rem + 1.3vw, 2.125rem);
+    letter-spacing: -0.03em;
   }
   .trust-head {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
     justify-content: space-between;
-    gap: 1rem 2rem;
+    gap: 0.75rem 2rem;
   }
-  .proof {
+  .trust-lead {
+    margin: 0.6rem 0 0;
+    color: var(--pr-muted);
+  }
+  .bento {
     display: grid;
-    gap: 0;
-    margin: 1.75rem 0 0;
-    padding: 0;
-    list-style: none;
-    background: var(--pr-bg);
-    border: 1px solid var(--pr-border);
-    border-radius: var(--pr-radius);
-    overflow: hidden;
+    gap: 1rem;
+    margin-top: clamp(1.5rem, 3vw, 2rem);
   }
-  @media (min-width: 44rem) {
-    .proof {
-      grid-template-columns: 1fr 1fr;
+  @media (min-width: 48rem) {
+    .bento {
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+    }
+    .span-6 { grid-column: span 6; }
+    .span-3,
+    .span-4 { grid-column: span 6; }
+  }
+  @media (min-width: 72rem) {
+    .span-3 { grid-column: span 3; }
+    .span-4 { grid-column: span 4; }
+  }
+  /* What the scan looks for: the same tiles, then what sets it apart. */
+  .iocs {
+    margin-top: clamp(3rem, 7vw, 5rem);
+  }
+  .iocs .trust-lead a,
+  .trust-lead a {
+    color: var(--pr-accent);
+    font-weight: 600;
+  }
+  .ex {
+    margin: 0.9rem 0 0;
+  }
+  .ex code {
+    font-size: 0.875rem;
+  }
+  .method {
+    display: grid;
+    gap: 1.25rem 2rem;
+    margin: clamp(1.75rem, 4vw, 2.5rem) 0 0;
+    padding: clamp(1.25rem, 3vw, 1.75rem) 0 0;
+    border-top: 1px solid var(--pr-border);
+    list-style: none;
+  }
+  @media (min-width: 48rem) {
+    .method {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
-  @media (min-width: 66rem) {
-    .proof {
+  @media (min-width: 72rem) {
+    .method {
       grid-template-columns: repeat(4, minmax(0, 1fr));
     }
   }
-  .proof li {
-    display: grid;
-    align-content: start;
-    gap: 0.4rem;
-    padding: 1.4rem;
-    border-bottom: 1px solid var(--pr-border);
-    border-inline-end: 1px solid var(--pr-border);
+  .method li {
+    display: flex;
+    gap: 0.6rem;
     font-size: 0.9375rem;
-    line-height: 1.55;
+    line-height: 1.5;
+    color: var(--pr-muted);
   }
-  .proof strong {
-    margin-top: 0.5rem;
+  .method :global(svg) {
+    flex: none;
+    margin-top: 0.15rem;
+    color: var(--pr-accent);
+  }
+  .method strong {
+    display: block;
+    margin-bottom: 0.15rem;
     color: var(--pr-heading);
-    font-size: 1.0625rem;
+  }
+  .tile {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 1.5rem 1.6rem 1.4rem;
+    border: 1px solid var(--pr-border-strong);
+    border-radius: 12px;
+    background: var(--pr-calm);
+  }
+  .ttag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin: 0;
+    color: var(--pr-accent);
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .tile h3 {
+    margin: 0.6rem 0 0;
+    font-size: 1.1875rem;
+    line-height: 1.3;
+  }
+  .snip,
+  .verify :global(pre),
+  .verify pre {
+    margin: 1rem 0 0;
+    padding: 0.95rem 1.1rem;
+    overflow-x: auto;
+    border-radius: var(--pr-radius-sm);
+    background: var(--pr-term-bg) !important;
+    color: var(--pr-term-text);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.7;
+    white-space: pre;
+  }
+  .snip b {
+    color: #fff;
+  }
+  @media (max-width: 40rem) {
+    .tile {
+      padding: 1.25rem;
+    }
+    .snip,
+    .verify pre {
+      font-size: 0.75rem;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  }
+  .snip .w,
+  .snip .pr {
+    color: var(--pr-term-good);
+    font-weight: 600;
+  }
+  .snip .dim {
+    color: var(--pr-term-dim);
+  }
+  .verify {
+    margin-top: 1rem;
+  }
+  .verify pre {
+    margin: 0;
+    padding-right: 5rem;
+  }
+  .verify :global(.copy-btn) {
+    top: 0.55rem;
+    right: 0.55rem;
+    gap: 0.25rem;
+    padding: 0.2rem 0.5rem;
+    border-color: var(--pr-term-border);
+    background: var(--pr-term-bar);
+    color: var(--pr-term-text);
+    font-size: 0.75rem;
+    opacity: 1;
+  }
+  .verify :global(.copy-btn svg) {
+    width: 13px;
+    height: 13px;
+  }
+  .cap {
+    margin: auto 0 0;
+    padding-top: 1rem;
+    color: var(--pr-muted);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+  .tile a {
+    color: var(--pr-accent);
+    font-weight: 600;
+  }
+  /* The figure tiles: one large value where the others have an artefact. */
+  .fig {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.2rem 0.5rem;
+    margin: 0.9rem 0 0;
+    color: var(--pr-accent);
+    font-size: clamp(1.75rem, 1.4rem + 1vw, 2.25rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+  }
+  .fig small {
+    color: var(--pr-heading);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+  .fig :global(svg) {
+    align-self: center;
+  }
+  .also {
+    margin: 1.5rem 0 0;
+    color: var(--pr-muted);
+    font-size: var(--text-sm);
+    text-align: center;
+  }
+  .also a {
+    color: var(--pr-accent);
+    font-weight: 600;
   }
   .picon {
+    flex: none;
     display: inline-grid;
     place-items: center;
     width: 2.6rem;
@@ -998,25 +1387,146 @@ const trust = [
     background: var(--pr-surface);
     color: var(--pr-accent);
   }
-  .center-line {
-    margin: 1.75rem 0 0;
-    text-align: center;
+  /* After the cleanup: the GitHub action, beside its workflow file. */
+  .keepout {
+    padding-block: clamp(3rem, 7vw, 5rem);
+    border-top: 1px solid var(--pr-border);
   }
-  .badge-row {
-    margin-top: 1rem;
+  .keepout-in {
+    display: grid;
+    gap: 2.5rem clamp(2rem, 5vw, 4rem);
+    align-items: center;
+  }
+  @media (min-width: 62rem) {
+    .keepout-in {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+  }
+  .keepout h2 {
+    margin-top: 0.4rem;
+    font-size: clamp(1.625rem, 1.3rem + 1.3vw, 2.125rem);
+    letter-spacing: -0.03em;
+  }
+  .keepout-lead {
+    max-width: 34rem;
+    margin: 0.75rem 0 0;
+    color: var(--pr-muted);
+  }
+  .ksteps {
+    display: grid;
+    gap: 1rem;
+    margin: 1.75rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .ksteps li {
+    display: flex;
+    gap: 0.9rem;
+    max-width: 34rem;
+    color: var(--pr-muted);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+  .ksteps strong {
+    display: block;
+    color: var(--pr-heading);
+    font-size: 1rem;
+  }
+  .kn {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 1.9rem;
+    height: 1.9rem;
+    border-radius: var(--pr-radius-sm);
+    background: var(--pr-heading);
+    color: var(--pr-bg);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    font-weight: 700;
+  }
+  .keepout-ctas {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem 1.5rem;
+    margin-top: 2rem;
+  }
+  .keepout-code {
+    min-width: 0;
+    padding: 1.4rem;
+    border: 1px solid var(--pr-border-strong);
+    border-radius: 12px;
+    background: var(--pr-calm);
+  }
+  .kcode {
+    margin-top: 0.9rem;
+  }
+  .kcode :global(pre) {
+    margin: 0;
+    padding: 1rem 1.1rem;
+    overflow-x: auto;
+    border: 1px solid var(--pr-border);
+    border-radius: var(--pr-radius-sm);
+    background: var(--pr-code-bg) !important;
+    font-size: 0.8125rem;
+    line-height: 1.7;
+  }
+  .kpromises {
+    display: grid;
+    gap: 1rem;
+    margin: clamp(2rem, 4vw, 2.75rem) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  @media (min-width: 48rem) {
+    .kpromises {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 72rem) {
+    .kpromises {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+  .kpromises strong {
+    margin-top: 0.6rem;
+    color: var(--pr-heading);
+    font-size: 1rem;
+    line-height: 1.35;
+  }
+  .kpromises span {
+    margin-top: 0.35rem;
+    color: var(--pr-muted);
+    font-size: 0.9375rem;
+    line-height: 1.5;
   }
 
-  /* Latest */
-  .latest {
-    max-width: calc(56rem + 2 * var(--gutter));
-    margin-top: clamp(3rem, 7vw, 5rem);
+  /* Latest updates: a section of its own at the end. */
+  /* The last section: the footer's own top margin gives the space below. */
+  .updates {
+    padding-block: clamp(3rem, 7vw, 5rem) 0;
+    border-top: 1px solid var(--pr-border);
+  }
+  .latest-lead {
+    margin: 0.5rem 0 0;
+    color: var(--pr-muted);
+  }
+  /* Full site width, like every other section; the summaries keep a
+   * readable measure. */
+  .latest :global(.summary) {
+    max-width: 48rem;
   }
   .latest-head {
     display: flex;
-    align-items: baseline;
+    flex-wrap: wrap;
+    align-items: flex-end;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.75rem 1rem;
     margin-bottom: 1rem;
+  }
+  .latest-head .textlink {
+    white-space: nowrap;
   }
   .guide-link {
     margin-top: 1.25rem !important;

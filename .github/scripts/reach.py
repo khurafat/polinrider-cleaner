@@ -5,7 +5,7 @@ Usage:
     reach.py DATA_DIR OUT_DIR
 
 DATA_DIR is a copy of the traffic branch. Writes OUT_DIR/monthly.csv,
-OUT_DIR/README.md and OUT_DIR/summary.md, which the workflow commits under
+OUT_DIR/last-30-days.json, OUT_DIR/README.md and OUT_DIR/summary.md, which the workflow commits under
 reach/ on the branch. The numbers are the ones posthog.py sends, built by the
 same functions, so the branch and PostHog cannot disagree:
 
@@ -26,6 +26,8 @@ Standard library only.
 
 import collections
 import csv
+import datetime as dt
+import json
 import os
 import sys
 
@@ -69,7 +71,42 @@ the download log began, which have no month. Clones are logged from the
 first day of clones.json; GitHub keeps no clone counts older than 14 days,
 so none exist before it. A day of the scanner's or the action's clones is
 added only once its checkouts are counted, two days after it.
+
+`last-30-days.json`: release downloads, clones by others and their total in
+the last 30 logged days. The total is the number on the site's home page.
+`from` and `to` are the first and last day counted and `days` how many that
+is: fewer than 30 while the download log is younger than that, because
+downloads from before the log have no day. Clones are counted over the same
+days.
 """
+
+WINDOW = 30
+
+
+def last_days(data_dir, window=WINDOW):
+    """Downloads and clones by others in the last `window` days the download
+    log covers, as {"from", "to", "days", "downloads", "clones", "total"}, or
+    None with nothing logged. Clones are counted over the same days, so the
+    two halves of the total cover one period."""
+    per_day = collections.Counter()
+    for e in posthog.release_downloads(data_dir):
+        if e["event"] == "github_downloads":
+            per_day[dt.date.fromisoformat(e["properties"]["day"])] += e["properties"]["people"]
+    if not per_day:
+        return None
+    end, first = max(per_day), min(per_day)
+    start = max(first, end - dt.timedelta(days=window - 1))
+    downloads = sum(n for d, n in per_day.items() if d >= start)
+    clones = sum(e["properties"]["others_uniques"] for e in posthog.clones_by_others(data_dir)
+                 if start <= dt.date.fromisoformat(e["properties"]["day"]) <= end)
+    return {
+        "from": start.isoformat(),
+        "to": end.isoformat(),
+        "days": (end - start).days + 1,
+        "downloads": downloads,
+        "clones": clones,
+        "total": downloads + clones,
+    }
 
 
 def table(data_dir):
@@ -129,6 +166,8 @@ def main():
         w = csv.DictWriter(f, fieldnames=HEADER, quoting=csv.QUOTE_ALL, lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
+    with open(os.path.join(out_dir, "last-30-days.json"), "w") as f:
+        f.write(json.dumps(last_days(data_dir)) + "\n")
     with open(os.path.join(out_dir, "README.md"), "w") as f:
         f.write(README)
     with open(os.path.join(out_dir, "summary.md"), "w") as f:
