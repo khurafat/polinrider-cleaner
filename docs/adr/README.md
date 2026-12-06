@@ -91,6 +91,7 @@ If you disagree with one, open an issue and quote its number.
 | [0075](./0075-reach-counts-unique-cloners.md) | Total reach counts unique cloners, not clones | Accepted |
 | [0076](./0076-fuzz-the-parsers-in-their-own-crate.md) | Fuzz the parsers in their own crate, with ClusterFuzzLite | Proposed |
 | [0077](./0077-build-linux-static-against-musl-and-install-it-with-one-line.md) | Build Linux static against musl, and install it with one line | Proposed |
+| [0078](./0078-ask-for-support-in-a-dialog-that-frames-buy-me-a-coffee.md) | Ask for support in a dialog that frames Buy Me a Coffee | Accepted |
 
 ## Adding one
 
